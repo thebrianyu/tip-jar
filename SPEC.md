@@ -40,9 +40,16 @@ A tip jar smart contract on Base Sepolia that anyone can pay into and only the o
 - Tip form: amount in ETH and optional message. Show pending, success, or error, with a BaseScan link.
 - Show the current balance and the 10 most recent tips, read from events.
 - Withdraw button visible only to the owner. The contract still enforces the rule; hiding the button is only for convenience.
+- Event reads use a public RPC that allows large log ranges (base-sepolia-rpc.publicnode.com, 50,000 blocks per request), searching newest-first until 10 tips are found. The default sepolia.base.org RPC only allows 200 blocks per log search.
+
+## Hosting
+- Host the web page publicly on Vercel so a friend can open it (localhost only works on my own computer).
+- Deploy from the GitHub repo with Root Directory set to web/, so only the page is published. No build step.
+- The page must contain no secrets: only public values (contract address, public RPC URL, explorer links).
+- Record the live URL in the README.
 
 ## Out of scope
-Mainnet, USDC, multiple owners, upgradeable contracts, public hosting.
+Mainnet, USDC, multiple owners, upgradeable contracts.
 
 ## Repo structure
 - contracts/ (Foundry project) and web/ (the page).

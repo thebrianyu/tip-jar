@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tip Jar</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #667085;
+      --accent: #0052ff; --ok: #157f3b; --err: #b42318; --pending: #8a6100; --line: #e4e7ec;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1218; --card: #171b23; --text: #e6e9ef; --muted: #98a2b3;
+        --accent: #5b8cff; --ok: #4ade80; --err: #f87171; --pending: #fbbf24; --line: #2a303b;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text);
+           font: 16px/1.5 system-ui, -apple-system, sans-serif; }
+    main { max-width: 640px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { margin: 0 0 4px; font-size: 28px; }
+    h2 { margin: 0 0 12px; font-size: 18px; }
+    .muted { color: var(--muted); font-size: 14px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+            padding: 20px; margin-top: 16px; }
+    .row { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .big { font-size: 32px; font-weight: 700; }
+    label { display: block; font-weight: 600; margin: 12px 0 4px; }
+    input, textarea { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 8px;
+                      background: var(--bg); color: var(--text); font: inherit; }
+    textarea { resize: vertical; min-height: 70px; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+             padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { margin-top: 12px; font-size: 14px; word-break: break-word; }
+    .status.pending { color: var(--pending); }
+    .status.ok { color: var(--ok); }
+    .status.error { color: var(--err); }
+    a { color: var(--accent); }
+    code { font-size: 13px; word-break: break-all; }
+    ul { list-style: none; padding: 0; margin: 0; }
+    li { border-top: 1px solid var(--line); padding: 10px 0; }
+    li:first-child { border-top: 0; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Tip Jar</h1>
+  <p class="muted">
+    A tip jar on Base Sepolia (test network: the ETH here has no real value).<br />
+    Contract: <a id="contract-link" target="_blank" rel="noopener"><code id="contract-address"></code></a>
+  </p>
+
+  <!-- 1. Wallet connection -->
+  <section class="card">
+    <div class="row">
+      <div>
+        <h2 style="margin:0">Your wallet</h2>
+        <div id="account" class="muted">Not connected</div>
+      </div>
+      <button id="connect-btn">Connect wallet</button>
+    </div>
+    <div id="wallet-status" class="status"></div>
+  </section>
+
+  <!-- 2. Jar balance -->
+  <section class="card">
+    <h2>In the jar</h2>
+    <div class="big"><span id="balance">…</span> ETH</div>
+  </section>
+
+  <!-- 3. Tip form -->
+  <section class="card">
+    <h2>Send a tip</h2>
+    <form id="tip-form">
+      <label for="amount">Amount (ETH)</label>
+      <input id="amount" inputmode="decimal" placeholder="0.00001" required />
+      <label for="message">Message (optional)</label>
+      <textarea id="message" placeholder="Thanks!"></textarea>
+      <div class="muted"><span id="byte-count">0</span> / 140 bytes</div>
+      <p><button id="tip-btn" type="submit">Send tip</button></p>
+    </form>
+    <div id="tip-status" class="status"></div>
+  </section>
+
+  <!-- 4. Owner-only withdraw (hidden unless the connected wallet is the owner) -->
+  <section id="owner-section" class="card" hidden>
+    <h2>Owner</h2>
+    <p class="muted">Only the owner sees this. The contract enforces the rule either way.</p>
+    <button id="withdraw-btn">Withdraw everything</button>
+    <div id="withdraw-status" class="status"></div>
+  </section>
+
+  <!-- 5. Recent tips, read from TipReceived events -->
+  <section class="card">
+    <h2>Recent tips</h2>
+    <div id="tips-status" class="muted">Loading…</div>
+    <ul id="tips-list"></ul>
+  </section>
+</main>
+
+<script type="module">
+  // ---------- Libraries ----------
+  // viem: talks to the blockchain. Loaded from a public CDN, pinned to an exact version.
+  import {
+    createPublicClient, createWalletClient, custom, http,
+    parseAbi, parseEther, formatEther,
+  } from 'https://cdn.jsdelivr.net/npm/viem@2.21.54/+esm';
+  import { baseSepolia } from 'https://cdn.jsdelivr.net/npm/viem@2.21.54/chains/+esm';
+
+  // ---------- Settings ----------
+  const CONTRACT = '0x7C1ACBfD4a2498a1aDae76aEc9193f6C13E25f28';
+  const DEPLOY_BLOCK = 62706549n;        // no tips can exist before the contract did
+  const RPC_URL = 'https://base-sepolia-rpc.publicnode.com'; // free public server for reads
+  const MAX_RANGE = 50000n;              // this server's limit per event search
+  const EXPLORER = 'https://sepolia.basescan.org';
+  const MAX_MESSAGE_BYTES = 140;
+
+  // The contract's "menu": which functions and events exist and their shapes.
+  const abi = parseAbi([
+    'function tip(string message) payable',
+    'function withdraw()',
+    'function getBalance() view returns (uint256)',
+    'function owner() view returns (address)',
+    'event TipReceived(address indexed sender, uint256 amount, string message)',
+    'error ZeroTip()',
+    'error MessageTooLong(uint256 length, uint256 max)',
+    'error NotOwner()',
+    'error TransferFailed()',
+  ]);
+  const tipReceivedEvent = abi.find((item) => item.type === 'event' && item.name === 'TipReceived');
+
+  // ---------- Clients ----------
+  // publicClient: reads (free, no wallet needed). walletClient: writes (asks the wallet to sign).
+  const publicClient = createPublicClient({ chain: baseSepolia, transport: http(RPC_URL) });
+  let walletClient = null;
+  let account = null;
+  let owner = null;
+
+  // ---------- Page elements ----------
+  const $ = (id) => document.getElementById(id);
+  $('contract-address').textContent = CONTRACT;
+  $('contract-link').href = `${EXPLORER}/address/${CONTRACT}`;
+
+  // ---------- Helpers ----------
+  const short = (addr) => `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+  const byteLength = (text) => new TextEncoder().encode(text).length;
+
+  // Show a status line. kind is 'pending', 'ok', or 'error'. Optional tx hash adds a BaseScan link.
+  function setStatus(el, kind, text, hash) {
+    el.className = `status ${kind}`;
+    el.textContent = text;
+    if (hash) {
+      const link = document.createElement('a');
+      link.href = `${EXPLORER}/tx/${hash}`;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = ' View on BaseScan ↗';
+      el.appendChild(link);
+    }
+  }
+
+  // Turn viem's detailed errors into something a person can read.
+  function friendlyError(err) {
+    const name = err?.cause?.data?.errorName || err?.data?.errorName;
+    if (name === 'ZeroTip') return 'The tip must be more than 0 ETH.';
+    if (name === 'MessageTooLong') return 'The message is over 140 bytes.';
+    if (name === 'NotOwner') return 'Only the owner can withdraw.';
+    if (name === 'TransferFailed') return 'The transfer to the owner failed.';
+    if (err?.name === 'UserRejectedRequestError' || err?.code === 4001 || err?.cause?.code === 4001) {
+      return 'You cancelled the request in your wallet.';
+    }
+    if (/insufficient funds/i.test(err?.message || '')) return 'Not enough ETH in your wallet for this tip plus the fee.';
+    return err?.shortMessage || err?.message || 'Something went wrong.';
+  }
+
+  // ---------- Wallet ----------
+  async function connectWallet() {
+    if (!window.ethereum) {
+      setStatus($('wallet-status'), 'error', 'No wallet found. Install MetaMask or Coinbase Wallet, then reload.');
+      return;
+    }
+    try {
+      walletClient = createWalletClient({ chain: baseSepolia, transport: custom(window.ethereum) });
+      [account] = await walletClient.requestAddresses(); // wallet pops up: "Connect to this site?"
+      await ensureBaseSepolia();
+      $('account').textContent = `Connected: ${short(account)}`;
+      $('connect-btn').textContent = 'Connected';
+      $('connect-btn').disabled = true;
+      setStatus($('wallet-status'), 'ok', 'On Base Sepolia.');
+      updateOwnerSection();
+    } catch (err) {
+      setStatus($('wallet-status'), 'error', friendlyError(err));
+    }
+  }
+
+  // If the wallet is on another network, ask it to switch (or add Base Sepolia if it doesn't know it).
+  async function ensureBaseSepolia() {
+    const chainId = await walletClient.getChainId();
+    if (chainId === baseSepolia.id) return;
+    setStatus($('wallet-status'), 'pending', 'Please switch your wallet to Base Sepolia…');
+    try {
+      await walletClient.switchChain({ id: baseSepolia.id });
+    } catch (err) {
+      const unknownChain = err?.code === 4902 || err?.cause?.code === 4902;
+      if (!unknownChain) throw err;
+      await walletClient.addChain({ chain: baseSepolia });
+    }
+  }
+
+  // Show the withdraw section only to the owner. (Convenience only: the contract enforces the rule.)
+  function updateOwnerSection() {
+    // TODO (Brian): set isOwner to true when the connected `account` is the `owner`.
+    // Hint: addresses can differ in upper/lower case, so compare them in the same case.
+    const isOwner = false;
+    $('owner-section').hidden = !isOwner;
+  }
+
+  // ---------- Reads ----------
+  async function refreshBalance() {
+    const wei = await publicClient.readContract({ address: CONTRACT, abi, functionName: 'getBalance' });
+    $('balance').textContent = formatEther(wei);
+  }
+
+  // Search backwards from the newest block, in chunks the server allows, until we have 10 tips.
+  async function loadRecentTips() {
+    const status = $('tips-status');
+    const list = $('tips-list');
+    try {
+      const latest = await publicClient.getBlockNumber();
+      const found = [];
+      let to = latest;
+      while (to >= DEPLOY_BLOCK && found.length < 10) {
+        // Ask for up to 5 chunks at once to go faster.
+        const ranges = [];
+        for (let i = 0; i < 5 && to >= DEPLOY_BLOCK; i++) {
+          const from = to - MAX_RANGE + 1n > DEPLOY_BLOCK ? to - MAX_RANGE + 1n : DEPLOY_BLOCK;
+          ranges.push({ from, to });
+          to = from - 1n;
+        }
+        const results = await Promise.all(ranges.map(({ from, to }) =>
+          publicClient.getLogs({ address: CONTRACT, event: tipReceivedEvent, fromBlock: from, toBlock: to })));
+        for (const logs of results) found.push(...logs.slice().reverse()); // newest first
+        const searched = latest - to;
+        status.textContent = `Searching… ${searched.toLocaleString()} of ${(latest - DEPLOY_BLOCK).toLocaleString()} blocks`;
+      }
+
+      list.replaceChildren();
+      const recent = found.slice(0, 10);
+      status.textContent = recent.length ? '' : 'No tips yet. Be the first!';
+      for (const log of recent) {
+        const { sender, amount, message } = log.args;
+        const li = document.createElement('li');
+        // textContent (not innerHTML) so a message can never inject code into the page.
+        const line = document.createElement('div');
+        line.textContent = `${formatEther(amount)} ETH from ${short(sender)}`;
+        const msg = document.createElement('div');
+        msg.className = 'muted';
+        msg.textContent = message ? `“${message}”` : '(no message)';
+        const link = document.createElement('a');
+        link.href = `${EXPLORER}/tx/${log.transactionHash}`;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.className = 'muted';
+        link.textContent = 'View transaction ↗';
+        li.append(line, msg, link);
+        list.appendChild(li);
+      }
+    } catch (err) {
+      status.textContent = `Couldn't load tips: ${friendlyError(err)}`;
+    }
+  }
+
+  // ---------- Writes ----------
+  async function sendTip(event) {
+    event.preventDefault(); // stop the browser from reloading the page on submit
+    const statusEl = $('tip-status');
+    if (!account) return setStatus(statusEl, 'error', 'Connect your wallet first.');
+
+    let value;
+    try { value = parseEther($('amount').value.trim()); }
+    catch { return setStatus(statusEl, 'error', 'Enter an amount in ETH, like 0.00001'); }
+    if (value <= 0n) return setStatus(statusEl, 'error', 'The tip must be more than 0 ETH.');
+
+    const message = $('message').value;
+    if (byteLength(message) > MAX_MESSAGE_BYTES) return setStatus(statusEl, 'error', 'The message is over 140 bytes.');
+
+    $('tip-btn').disabled = true;
+    try {
+      await ensureBaseSepolia();
+      // Dry run first: catches contract errors before the wallet asks you to pay anything.
+      const { request } = await publicClient.simulateContract({
+        account, address: CONTRACT, abi, functionName: 'tip', args: [message], value,
+      });
+      setStatus(statusEl, 'pending', 'Confirm the tip in your wallet…');
+      const hash = await walletClient.writeContract(request);
+      setStatus(statusEl, 'pending', 'Sent. Waiting for the network to confirm…', hash);
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status === 'success') {
+        setStatus(statusEl, 'ok', 'Tip received. Thank you!', hash);
+        $('tip-form').reset();
+        $('byte-count').textContent = '0';
+      } else {
+        setStatus(statusEl, 'error', 'The transaction failed.', hash);
+      }
+      await Promise.all([refreshBalance(), loadRecentTips()]);
+    } catch (err) {
+      setStatus(statusEl, 'error', friendlyError(err));
+    } finally {
+      $('tip-btn').disabled = false;
+    }
+  }
+
+  async function withdraw() {
+    const statusEl = $('withdraw-status');
+    $('withdraw-btn').disabled = true;
+    try {
+      await ensureBaseSepolia();
+      const { request } = await publicClient.simulateContract({
+        account, address: CONTRACT, abi, functionName: 'withdraw',
+      });
+      setStatus(statusEl, 'pending', 'Confirm the withdrawal in your wallet…');
+      const hash = await walletClient.writeContract(request);
+      setStatus(statusEl, 'pending', 'Sent. Waiting for the network to confirm…', hash);
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      setStatus(statusEl, receipt.status === 'success' ? 'ok' : 'error',
+        receipt.status === 'success' ? 'Withdrawn to the owner.' : 'The transaction failed.', hash);
+      await refreshBalance();
+    } catch (err) {
+      setStatus(statusEl, 'error', friendlyError(err));
+    } finally {
+      $('withdraw-btn').disabled = false;
+    }
+  }
+
+  // ---------- Wire it up ----------
+  $('connect-btn').addEventListener('click', connectWallet);
+  $('tip-form').addEventListener('submit', sendTip);
+  $('withdraw-btn').addEventListener('click', withdraw);
+  $('message').addEventListener('input', (e) => {
+    $('byte-count').textContent = byteLength(e.target.value);
+  });
+  // If the person switches account or network in their wallet, start fresh.
+  window.ethereum?.on?.('accountsChanged', () => location.reload());
+  window.ethereum?.on?.('chainChanged', () => location.reload());
+
+  // On page load: read the owner, balance, and recent tips (no wallet needed for reading).
+  publicClient.readContract({ address: CONTRACT, abi, functionName: 'owner' })
+    .then((addr) => { owner = addr; if (account) updateOwnerSection(); })
+    .catch((err) => console.error('Could not read owner', err));
+  refreshBalance().catch(() => { $('balance').textContent = '?'; });
+  loadRecentTips();
+</script>
+</body>
+</html>

@@ -10,3 +10,6 @@ contracts/broadcast/*/31337/
 .DS_Store
 contracts/broadcast/**/dry-run/
 contracts/broadcast/**/*.recovery.lock
+
+# Claude desktop app local settings
+.claude/
