@@ -240,9 +240,9 @@
 
   // Show the withdraw section only to the owner. (Convenience only: the contract enforces the rule.)
   function updateOwnerSection() {
-    // TODO (Brian): set isOwner to true when the connected `account` is the `owner`.
-    // Hint: addresses can differ in upper/lower case, so compare them in the same case.
-    const isOwner = false;
+    // True only when someone is connected, the owner has loaded, and they're the same address.
+    // Addresses can differ in upper/lower case, so compare them in the same case.
+    const isOwner = Boolean(account && owner && account.toLowerCase() === owner.toLowerCase());
     $('owner-section').hidden = !isOwner;
   }
 
