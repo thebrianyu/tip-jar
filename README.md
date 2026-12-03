@@ -13,6 +13,8 @@ A tip jar smart contract on Base Sepolia (a free test network) that anyone can p
 | 4. Web page | ⬜ |
 | 5. Review | ⬜ |
 
+**Live web page:** https://tip-jar-beige.vercel.app (hosted on Vercel from `web/`, redeploys on every push to `main`)
+
 **Deployed contract (Base Sepolia, chain 84532):** [`0x7C1ACBfD4a2498a1aDae76aEc9193f6C13E25f28`](https://sepolia.basescan.org/address/0x7C1ACBfD4a2498a1aDae76aEc9193f6C13E25f28#code) (source verified on BaseScan)
 
 - Owner: `0x73E37B2D7e9C439035c5421dbD793A792Af44fBc` (test-only wallet)

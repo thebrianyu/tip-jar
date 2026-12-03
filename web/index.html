@@ -171,28 +171,57 @@
     if (err?.name === 'UserRejectedRequestError' || err?.code === 4001 || err?.cause?.code === 4001) {
       return 'You cancelled the request in your wallet.';
     }
+    if (err?.code === 4100 || err?.cause?.code === 4100) {
+      return 'Your wallet hasn\'t approved this site for this account or network. Click "Connect wallet" (or open MetaMask → site connections) and approve Base Sepolia, then try again.';
+    }
     if (/insufficient funds/i.test(err?.message || '')) return 'Not enough ETH in your wallet for this tip plus the fee.';
     return err?.shortMessage || err?.message || 'Something went wrong.';
   }
 
   // ---------- Wallet ----------
+  // Create the wallet client once, the first time we need it.
+  function getWalletClient() {
+    walletClient ??= createWalletClient({ chain: baseSepolia, transport: custom(window.ethereum) });
+    return walletClient;
+  }
+
+  // Update the "Your wallet" card to show the connected account.
+  function showConnected(onBaseSepolia) {
+    $('account').textContent = `Connected: ${short(account)}`;
+    $('connect-btn').textContent = 'Connected';
+    $('connect-btn').disabled = true;
+    if (onBaseSepolia) setStatus($('wallet-status'), 'ok', 'On Base Sepolia.');
+    else setStatus($('wallet-status'), 'pending', 'Your wallet is on another network. It will ask to switch when you tip.');
+    updateOwnerSection();
+  }
+
+  // Ask the wallet which account this site is allowed to use. If none, the wallet asks you to connect.
+  async function getAuthorizedAccount() {
+    [account] = await getWalletClient().requestAddresses();
+    return account;
+  }
+
   async function connectWallet() {
     if (!window.ethereum) {
       setStatus($('wallet-status'), 'error', 'No wallet found. Install MetaMask or Coinbase Wallet, then reload.');
       return;
     }
     try {
-      walletClient = createWalletClient({ chain: baseSepolia, transport: custom(window.ethereum) });
-      [account] = await walletClient.requestAddresses(); // wallet pops up: "Connect to this site?"
+      await getAuthorizedAccount(); // wallet pops up: "Connect to this site?"
       await ensureBaseSepolia();
-      $('account').textContent = `Connected: ${short(account)}`;
-      $('connect-btn').textContent = 'Connected';
-      $('connect-btn').disabled = true;
-      setStatus($('wallet-status'), 'ok', 'On Base Sepolia.');
-      updateOwnerSection();
+      showConnected(true);
     } catch (err) {
       setStatus($('wallet-status'), 'error', friendlyError(err));
     }
+  }
+
+  // After a page reload, quietly check whether this site is already connected (no pop-up).
+  async function restoreConnection() {
+    if (!window.ethereum) return;
+    const [addr] = await getWalletClient().getAddresses();
+    if (!addr) return;
+    account = addr;
+    showConnected((await walletClient.getChainId()) === baseSepolia.id);
   }
 
   // If the wallet is on another network, ask it to switch (or add Base Sepolia if it doesn't know it).
@@ -288,10 +317,11 @@
 
     $('tip-btn').disabled = true;
     try {
+      const from = await getAuthorizedAccount(); // re-check permission right before sending
       await ensureBaseSepolia();
       // Dry run first: catches contract errors before the wallet asks you to pay anything.
       const { request } = await publicClient.simulateContract({
-        account, address: CONTRACT, abi, functionName: 'tip', args: [message], value,
+        account: from, address: CONTRACT, abi, functionName: 'tip', args: [message], value,
       });
       setStatus(statusEl, 'pending', 'Confirm the tip in your wallet…');
       const hash = await walletClient.writeContract(request);
@@ -316,9 +346,10 @@
     const statusEl = $('withdraw-status');
     $('withdraw-btn').disabled = true;
     try {
+      const from = await getAuthorizedAccount(); // re-check permission right before sending
       await ensureBaseSepolia();
       const { request } = await publicClient.simulateContract({
-        account, address: CONTRACT, abi, functionName: 'withdraw',
+        account: from, address: CONTRACT, abi, functionName: 'withdraw',
       });
       setStatus(statusEl, 'pending', 'Confirm the withdrawal in your wallet…');
       const hash = await walletClient.writeContract(request);
@@ -351,6 +382,7 @@
     .catch((err) => console.error('Could not read owner', err));
   refreshBalance().catch(() => { $('balance').textContent = '?'; });
   loadRecentTips();
+  restoreConnection().catch((err) => console.error('Could not restore wallet connection', err));
 </script>
 </body>
 </html>
