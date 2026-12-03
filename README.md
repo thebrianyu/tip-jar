@@ -11,7 +11,7 @@ A tip jar smart contract on Base Sepolia (a free test network) that anyone can p
 | 2. Tests | ✅ Done (7 passing) |
 | 3. Deploy | ✅ Done |
 | 4. Web page | ✅ Done (live on Vercel) |
-| 5. Review | ⬜ |
+| 5. Review | ✅ Done (see [REVIEW.md](REVIEW.md)) |
 
 **Live web page:** https://tip-jar-beige.vercel.app (hosted on Vercel from `web/`, redeploys on every push to `main`)
 
@@ -95,3 +95,10 @@ forge script script/DeployTipJar.s.sol --rpc-url base_sepolia --broadcast --veri
 - **Re-check permission right before acting.** The "not authorized" (4100) bug came from using an account remembered before a network switch. Asking the wallet for the current account just before sending fixed it.
 - **Who *sent* a transaction isn't always who *called* the contract.** MetaMask turned the owner into a smart account (EIP-7702), and a relayer submitted the withdrawal and paid the fee. The contract still saw `msg.sender` = owner. Checking `msg.sender` (not `tx.origin`) is what keeps that safe.
 - **Public RPCs have limits.** The default Base Sepolia RPC only searches 200 blocks of events at a time, so the page uses publicnode (50,000 blocks per search) and searches newest-first.
+
+### Milestone 5: Review
+- **Attack your own code with tests.** A malicious owner contract that re-enters `withdraw()` only ever gets paid once. Checks-effects-interactions plus a balance-based amount defeats reentrancy, and `test_ReentrancyCannotDoublePay` proves it.
+- **`immutable` cuts both ways.** Nobody can steal ownership, but a lost owner key strands the funds forever. Real projects use two-step ownership transfer and a multisig.
+- **"Can the owner receive ETH?" is a real question.** If the owner is a contract that rejects ETH, `withdraw()` reverts and the money is stuck. Smart accounts (EIP-7702) make this relevant to ordinary wallets now.
+- **The weakest link is often not the contract.** The CDN, the GitHub and Vercel accounts, phishing copies of the page, and a plain-text deploy key are all bigger real-world risks than the 40 lines of Solidity.
+- **An audit is a process, not a stamp.** Spec review, manual review, static analysis, fuzz and invariant tests, key management, a written report, and a re-check of the fixes.
