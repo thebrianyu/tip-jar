@@ -188,8 +188,7 @@
   // Update the "Your wallet" card to show the connected account.
   function showConnected(onBaseSepolia) {
     $('account').textContent = `Connected: ${short(account)}`;
-    $('connect-btn').textContent = 'Connected';
-    $('connect-btn').disabled = true;
+    $('connect-btn').textContent = 'Switch account';
     if (onBaseSepolia) setStatus($('wallet-status'), 'ok', 'On Base Sepolia.');
     else setStatus($('wallet-status'), 'pending', 'Your wallet is on another network. It will ask to switch when you tip.');
     updateOwnerSection();
@@ -207,6 +206,11 @@
       return;
     }
     try {
+      // Already connected? Open the wallet's account picker instead. The page reloads when the account changes.
+      if (account) {
+        await getWalletClient().requestPermissions({ eth_accounts: {} });
+        return;
+      }
       await getAuthorizedAccount(); // wallet pops up: "Connect to this site?"
       await ensureBaseSepolia();
       showConnected(true);

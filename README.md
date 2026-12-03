@@ -10,7 +10,7 @@ A tip jar smart contract on Base Sepolia (a free test network) that anyone can p
 | 1. Contract | ✅ Done |
 | 2. Tests | ✅ Done (7 passing) |
 | 3. Deploy | ✅ Done |
-| 4. Web page | ⬜ |
+| 4. Web page | ✅ Done (live on Vercel) |
 | 5. Review | ⬜ |
 
 **Live web page:** https://tip-jar-beige.vercel.app (hosted on Vercel from `web/`, redeploys on every push to `main`)
@@ -87,3 +87,11 @@ forge script script/DeployTipJar.s.sol --rpc-url base_sepolia --broadcast --veri
 - **Verification proves the code is what we say it is.** BaseScan recompiled our source with the same pinned compiler (`solc 0.8.38`) and confirmed it matches the bytes on-chain, so anyone can read the real code.
 - **Secrets travel through the environment, never through files we commit or text on screen.** The deploy script reads `PRIVATE_KEY` with `vm.envUint`, and the API key was pasted with `read -s` so it never displayed.
 - **Deployment is permanent.** That's why the testing comes first.
+
+### Milestone 4: Web page
+- **The page is a messenger, not a vault.** It reads with a public client (free, no wallet) and asks the wallet to sign writes. It never sees a private key. The contract still enforces every rule; hiding the Withdraw button is only convenience.
+- **Simulate before you sign.** `simulateContract` dry-runs each tip or withdrawal, so contract errors show up before the wallet asks anyone to pay.
+- **Never trust user input on the page either.** Tip messages come from strangers, so they're shown with `textContent`, never `innerHTML`, which blocks cross-site scripting.
+- **Re-check permission right before acting.** The "not authorized" (4100) bug came from using an account remembered before a network switch. Asking the wallet for the current account just before sending fixed it.
+- **Who *sent* a transaction isn't always who *called* the contract.** MetaMask turned the owner into a smart account (EIP-7702), and a relayer submitted the withdrawal and paid the fee. The contract still saw `msg.sender` = owner. Checking `msg.sender` (not `tx.origin`) is what keeps that safe.
+- **Public RPCs have limits.** The default Base Sepolia RPC only searches 200 blocks of events at a time, so the page uses publicnode (50,000 blocks per search) and searches newest-first.
