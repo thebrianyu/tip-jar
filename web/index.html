@@ -98,6 +98,13 @@
     <div id="tips-status" class="muted">Loading…</div>
     <ul id="tips-list"></ul>
   </section>
+
+  <!-- 6. Recent withdrawals, read from Withdrawn events -->
+  <section class="card">
+    <h2>Recent withdrawals</h2>
+    <div id="withdrawals-status" class="muted">Loading…</div>
+    <ul id="withdrawals-list"></ul>
+  </section>
 </main>
 
 <script type="module">
@@ -124,12 +131,15 @@
     'function getBalance() view returns (uint256)',
     'function owner() view returns (address)',
     'event TipReceived(address indexed sender, uint256 amount, string message)',
+    'event Withdrawn(uint256 amount)',
     'error ZeroTip()',
     'error MessageTooLong(uint256 length, uint256 max)',
     'error NotOwner()',
     'error TransferFailed()',
   ]);
   const tipReceivedEvent = abi.find((item) => item.type === 'event' && item.name === 'TipReceived');
+  const withdrawnEvent = abi.find((item) => item.type === 'event' && item.name === 'Withdrawn');
+  const HISTORY_SIZE = 10; // how many recent tips and withdrawals to show
 
   // ---------- Clients ----------
   // publicClient: reads (free, no wallet needed). walletClient: writes (asks the wallet to sign).
@@ -256,15 +266,41 @@
     $('balance').textContent = formatEther(wei);
   }
 
-  // Search backwards from the newest block, in chunks the server allows, until we have 10 tips.
-  async function loadRecentTips() {
-    const status = $('tips-status');
-    const list = $('tips-list');
+  // Build one list item: a main line, an optional grey detail line, and a BaseScan link.
+  // textContent (not innerHTML) so text from strangers can never inject code into the page.
+  function historyItem(mainText, detailText, txHash) {
+    const li = document.createElement('li');
+    const line = document.createElement('div');
+    line.textContent = mainText;
+    li.appendChild(line);
+    if (detailText) {
+      const detail = document.createElement('div');
+      detail.className = 'muted';
+      detail.textContent = detailText;
+      li.appendChild(detail);
+    }
+    const link = document.createElement('a');
+    link.href = `${EXPLORER}/tx/${txHash}`;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.className = 'muted';
+    link.textContent = 'View transaction ↗';
+    li.appendChild(link);
+    return li;
+  }
+
+  // Search backwards from the newest block, in chunks the server allows, collecting BOTH
+  // TipReceived and Withdrawn events in the same requests, until we have 10 of each
+  // (or reach the block the contract was deployed in).
+  async function loadHistory() {
+    const tipsStatus = $('tips-status');
+    const withdrawalsStatus = $('withdrawals-status');
     try {
       const latest = await publicClient.getBlockNumber();
-      const found = [];
+      const tips = [];
+      const withdrawals = [];
       let to = latest;
-      while (to >= DEPLOY_BLOCK && found.length < 10) {
+      while (to >= DEPLOY_BLOCK && (tips.length < HISTORY_SIZE || withdrawals.length < HISTORY_SIZE)) {
         // Ask for up to 5 chunks at once to go faster.
         const ranges = [];
         for (let i = 0; i < 5 && to >= DEPLOY_BLOCK; i++) {
@@ -273,35 +309,45 @@
           to = from - 1n;
         }
         const results = await Promise.all(ranges.map(({ from, to }) =>
-          publicClient.getLogs({ address: CONTRACT, event: tipReceivedEvent, fromBlock: from, toBlock: to })));
-        for (const logs of results) found.push(...logs.slice().reverse()); // newest first
-        const searched = latest - to;
-        status.textContent = `Searching… ${searched.toLocaleString()} of ${(latest - DEPLOY_BLOCK).toLocaleString()} blocks`;
+          publicClient.getLogs({
+            address: CONTRACT, events: [tipReceivedEvent, withdrawnEvent], fromBlock: from, toBlock: to,
+          })));
+        for (const logs of results) {
+          for (const log of logs.slice().reverse()) { // newest first
+            if (log.eventName === 'TipReceived') tips.push(log);
+            else if (log.eventName === 'Withdrawn') withdrawals.push(log);
+          }
+        }
+        const progress = `Searching… ${(latest - to).toLocaleString()} of ${(latest - DEPLOY_BLOCK).toLocaleString()} blocks`;
+        tipsStatus.textContent = progress;
+        withdrawalsStatus.textContent = progress;
       }
 
-      list.replaceChildren();
-      const recent = found.slice(0, 10);
-      status.textContent = recent.length ? '' : 'No tips yet. Be the first!';
-      for (const log of recent) {
+      // Recent tips
+      const recentTips = tips.slice(0, HISTORY_SIZE);
+      tipsStatus.textContent = recentTips.length ? '' : 'No tips yet. Be the first!';
+      $('tips-list').replaceChildren(...recentTips.map((log) => {
         const { sender, amount, message } = log.args;
-        const li = document.createElement('li');
-        // textContent (not innerHTML) so a message can never inject code into the page.
-        const line = document.createElement('div');
-        line.textContent = `${formatEther(amount)} ETH from ${short(sender)}`;
-        const msg = document.createElement('div');
-        msg.className = 'muted';
-        msg.textContent = message ? `“${message}”` : '(no message)';
-        const link = document.createElement('a');
-        link.href = `${EXPLORER}/tx/${log.transactionHash}`;
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.className = 'muted';
-        link.textContent = 'View transaction ↗';
-        li.append(line, msg, link);
-        list.appendChild(li);
-      }
+        return historyItem(
+          `${formatEther(amount)} ETH from ${short(sender)}`,
+          message ? `“${message}”` : '(no message)',
+          log.transactionHash,
+        );
+      }));
+
+      // Recent withdrawals (always paid to the owner: that's the only place withdraw() can send)
+      const recentWithdrawals = withdrawals.slice(0, HISTORY_SIZE);
+      withdrawalsStatus.textContent = recentWithdrawals.length ? '' : 'No withdrawals yet.';
+      $('withdrawals-list').replaceChildren(...recentWithdrawals.map((log) =>
+        historyItem(
+          `${formatEther(log.args.amount)} ETH withdrawn to the owner${owner ? ` (${short(owner)})` : ''}`,
+          null,
+          log.transactionHash,
+        )));
     } catch (err) {
-      status.textContent = `Couldn't load tips: ${friendlyError(err)}`;
+      const message = `Couldn't load history: ${friendlyError(err)}`;
+      tipsStatus.textContent = message;
+      withdrawalsStatus.textContent = message;
     }
   }
 
@@ -338,7 +384,7 @@
       } else {
         setStatus(statusEl, 'error', 'The transaction failed.', hash);
       }
-      await Promise.all([refreshBalance(), loadRecentTips()]);
+      await Promise.all([refreshBalance(), loadHistory()]);
     } catch (err) {
       setStatus(statusEl, 'error', friendlyError(err));
     } finally {
@@ -361,7 +407,7 @@
       const receipt = await publicClient.waitForTransactionReceipt({ hash });
       setStatus(statusEl, receipt.status === 'success' ? 'ok' : 'error',
         receipt.status === 'success' ? 'Withdrawn to the owner.' : 'The transaction failed.', hash);
-      await refreshBalance();
+      await Promise.all([refreshBalance(), loadHistory()]);
     } catch (err) {
       setStatus(statusEl, 'error', friendlyError(err));
     } finally {
@@ -385,7 +431,7 @@
     .then((addr) => { owner = addr; if (account) updateOwnerSection(); })
     .catch((err) => console.error('Could not read owner', err));
   refreshBalance().catch(() => { $('balance').textContent = '?'; });
-  loadRecentTips();
+  loadHistory();
   restoreConnection().catch((err) => console.error('Could not restore wallet connection', err));
 </script>
 </body>

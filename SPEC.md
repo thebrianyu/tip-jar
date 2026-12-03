@@ -39,6 +39,7 @@ A tip jar smart contract on Base Sepolia that anyone can pay into and only the o
 - Connect wallet button (MetaMask or Coinbase Wallet). Prompt to switch to Base Sepolia if on the wrong network.
 - Tip form: amount in ETH and optional message. Show pending, success, or error, with a BaseScan link.
 - Show the current balance and the 10 most recent tips, read from events.
+- Show the 10 most recent withdrawals (amount, paid to the owner, BaseScan link), read from Withdrawn events. Visible to everyone, since withdrawals are public on-chain anyway. Refresh after every tip or withdrawal.
 - Withdraw button visible only to the owner. The contract still enforces the rule; hiding the button is only for convenience.
 - Event reads use a public RPC that allows large log ranges (base-sepolia-rpc.publicnode.com, 50,000 blocks per request), searching newest-first until 10 tips are found. The default sepolia.base.org RPC only allows 200 blocks per log search.
 
